@@ -4,6 +4,8 @@ name: Android
 #   push / pull request touching android/  -> signed APK uploaded as a workflow artifact
 #   tag android-v1.2.3                      -> GitHub Release "Home Blockbuster for Android 1.2.3" with the APK
 #   manual run with "release" checked       -> creates the android-v<version> tag and that release
+# release.yml calls this workflow for a combined release (all apps and the Docker image in one
+# GitHub Release); it passes the version and publishes nothing itself.
 # The Docker image and the iOS app are not built or touched by this workflow.
 #
 # Signing: if the repository has the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -33,8 +35,19 @@ on:
         required: false
         default: ""
 
+  workflow_call:
+    inputs:
+      release:
+        description: "Publish a GitHub Release with the APK"
+        type: boolean
+        default: false
+      version:
+        description: "Version, e.g. 1.2.0"
+        type: string
+        default: ""
+
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:

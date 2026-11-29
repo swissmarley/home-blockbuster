@@ -1,0 +1,153 @@
+name: Release
+
+# One release for everything: pushing a tag such as v1.2.0 (or running this workflow by hand)
+#   - builds and pushes the Docker image  (ghcr.io/<owner>/home-blockbuster: 1.2.0, 1.2, latest)
+#   - builds the desktop apps             (macOS arm64 + Intel, Windows, Linux x64 + arm64)
+#   - builds the Android app              (signed APK)
+#   - creates the GitHub Release "Home Blockbuster 1.2.0" with every installer, the APK, checksums
+#     and the Docker installer files (install.sh, docker-compose.deploy.yml, Caddyfile…)
+# The release is only created when all builds succeed; re-run the failed jobs to finish it.
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#
+# Each app can still be built and released on its own: the Android workflow (tag android-v1.2.3),
+# the Desktop workflow (tag desktop-v1.2.3) and the Publish workflow (push to main -> image "edge").
+# The iOS app is not part of this release: it is built and distributed with Xcode.
+#
+# Signing secrets (all optional) are described in android.yml and desktop.yml.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.2.0 (creates the tag v<version> on this commit). Run it from main."
+        required: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+    steps:
+      - id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            version="${INPUT_VERSION#v}"
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              echo "::error::Run the release from the main branch (it publishes the Docker image as 'latest'), not from $GITHUB_REF"
+              exit 1
+            fi
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.2.3, got '$version'"
+            exit 1
+          fi
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
+
+  docker:
+    needs: version
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.version.outputs.name }}
+
+  android:
+    needs: version
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.version.outputs.name }}
+      release: false
+    secrets: inherit
+
+  desktop:
+    needs: version
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.version.outputs.name }}
+      release: false
+    secrets: inherit
+
+  release:
+    needs: [version, docker, android, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # Every artifact of this run: the Android APK (+ checksum) and the desktop installers.
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Collect the files
+        env:
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          cp install.sh docker-compose.deploy.yml Caddyfile tailscale-serve.json dist/
+          cd dist
+          rm -f *.sha256 SHA256SUMS.txt
+          sha256sum HomeBlockbuster-* > SHA256SUMS.txt
+          for f in "HomeBlockbuster-$VERSION.apk" "HomeBlockbuster-$VERSION-mac-arm64.dmg" "HomeBlockbuster-$VERSION-mac-x64.dmg" \
+                   "HomeBlockbuster-$VERSION-win-x64.exe" "HomeBlockbuster-$VERSION-linux-x86_64.AppImage" "HomeBlockbuster-$VERSION-linux-amd64.deb"; do
+            [ -f "$f" ] || { echo "::error::Missing $f"; exit 1; }
+          done
+          ls -la
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: Home Blockbuster ${{ needs.version.outputs.name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            One release for every way to run Home Blockbuster. Pick what suits you; all of them work with the iOS and Android apps and with any browser.
+
+            ### Desktop app (no Docker needed)
+            The server runs in the background with an icon in the menu bar or system tray, ffmpeg included.
+
+            | System | Download |
+            | --- | --- |
+            | macOS, Apple silicon (M1 or newer) | `HomeBlockbuster-${{ needs.version.outputs.name }}-mac-arm64.dmg` |
+            | macOS, Intel | `HomeBlockbuster-${{ needs.version.outputs.name }}-mac-x64.dmg` |
+            | Windows 10/11 | `HomeBlockbuster-${{ needs.version.outputs.name }}-win-x64.exe` |
+            | Linux (x86-64) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-x86_64.AppImage` or `-linux-amd64.deb` |
+            | Linux (ARM64, e.g. Raspberry Pi 5) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-arm64.AppImage` or `.deb` |
+
+            First launch on macOS and Windows: see [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux).
+
+            ### Docker (NAS, home server, Raspberry Pi)
+            ```
+            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sh
+            ```
+            or `docker pull ghcr.io/${{ github.repository }}:${{ needs.version.outputs.name }}` (amd64 and arm64). `install.sh`, `docker-compose.deploy.yml`, `Caddyfile` and `tailscale-serve.json` are attached below.
+
+            ### Android
+            `HomeBlockbuster-${{ needs.version.outputs.name }}.apk` (Android 8.0 or newer): open it on your phone and allow installing from your browser or file manager. Updates install over the previous version.
+
+            Verify downloads with `SHA256SUMS.txt`.
+          files: |
+            dist/*

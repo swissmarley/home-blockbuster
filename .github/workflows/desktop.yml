@@ -5,6 +5,8 @@ name: Desktop
 #   push / pull request touching desktop/ or server/  -> installers uploaded as workflow artifacts
 #   tag desktop-v1.2.3                                  -> GitHub Release "Home Blockbuster Desktop 1.2.3"
 #   manual run with "release" checked                   -> creates the desktop-v<version> tag and that release
+# release.yml calls this workflow for a combined release (all apps and the Docker image in one
+# GitHub Release); it passes the version and publishes nothing itself.
 # The Docker image and the mobile apps are not built or touched by this workflow.
 #
 # Signing (optional; without it the macOS app is signed ad hoc and the Windows installer is unsigned):
@@ -42,8 +44,19 @@ on:
         required: false
         default: ""
 
+  workflow_call:
+    inputs:
+      release:
+        description: "Publish a GitHub Release with the installers"
+        type: boolean
+        default: false
+      version:
+        description: "Version, e.g. 1.2.0"
+        type: string
+        default: ""
+
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -123,10 +136,11 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: Set the version
-        working-directory: desktop
         env:
           VERSION: ${{ needs.version.outputs.name }}
-        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          (cd desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version)
 
       - name: Use the signing certificates (if configured)
         env:
