@@ -1,0 +1,211 @@
+name: Desktop
+
+# Builds the desktop app (desktop/) for macOS, Windows and Linux. The app runs the same server as the
+# Docker image, so the server tests run first.
+#   push / pull request touching desktop/ or server/  -> installers uploaded as workflow artifacts
+#   tag desktop-v1.2.3                                  -> GitHub Release "Home Blockbuster Desktop 1.2.3"
+#   manual run with "release" checked                   -> creates the desktop-v<version> tag and that release
+# The Docker image and the mobile apps are not built or touched by this workflow.
+#
+# Signing (optional; without it the macOS app is signed ad hoc and the Windows installer is unsigned):
+#   macOS:   MAC_CERTIFICATE_P12_BASE64, MAC_CERTIFICATE_PASSWORD (a "Developer ID Application"
+#            certificate) and, for notarization, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+#   Windows: WIN_CERTIFICATE_P12_BASE64, WIN_CERTIFICATE_PASSWORD
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["desktop-v*"]
+    paths:
+      - "desktop/**"
+      - "server/**"
+      - "web/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "server/**"
+      - "web/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a GitHub Release with the installers"
+        type: boolean
+        default: false
+      version:
+        description: "Version for the release, e.g. 1.2.0 (tag desktop-v<version>)"
+        required: false
+        default: ""
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            version="${GITHUB_REF#refs/tags/desktop-v}"
+            release=true
+          elif [[ "$INPUT_RELEASE" == "true" ]]; then
+            version="${INPUT_VERSION:?Enter a version to publish a release}"
+            release=true
+          else
+            version="${INPUT_VERSION:-$(node -p "require('./desktop/package.json').version")}"
+            release=false
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.2.3, got '$version'"
+            exit 1
+          fi
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+
+  build:
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, flags: --mac --arm64 }
+          - { name: macos-x64, os: macos-latest, flags: --mac --x64 }
+          - { name: windows-x64, os: windows-latest, flags: --win --x64 }
+          - { name: linux-x64, os: ubuntu-latest, flags: --linux --x64 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, flags: --linux --arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - name: Set the version
+        working-directory: desktop
+        env:
+          VERSION: ${{ needs.version.outputs.name }}
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Use the signing certificates (if configured)
+        env:
+          MAC_CERT: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CERT: ${{ secrets.WIN_CERTIFICATE_P12_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" && -n "$MAC_CERT" ]]; then
+            {
+              echo "CSC_LINK=$MAC_CERT"
+              echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD"
+              if [[ -n "$APPLE_ID" ]]; then
+                echo "APPLE_ID=$APPLE_ID"
+                echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+              fi
+            } >> "$GITHUB_ENV"
+            echo "Signing the macOS app with the Developer ID certificate."
+          elif [[ "$RUNNER_OS" == "Windows" && -n "$WIN_CERT" ]]; then
+            {
+              echo "CSC_LINK=$WIN_CERT"
+              echo "CSC_KEY_PASSWORD=$WIN_CERT_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Signing the Windows installer."
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "No signing certificate for $RUNNER_OS: building unsigned (macOS: ad hoc)."
+          fi
+
+      - name: Build
+        working-directory: desktop
+        run: npm run dist -- ${{ matrix.flags }}
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-v${{ needs.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: Home Blockbuster Desktop ${{ needs.version.outputs.name }}
+          generate_release_notes: true
+          body: |
+            Home Blockbuster as a desktop app: no Docker needed. The server runs in the background with an icon in the menu bar (macOS) or system tray (Windows, Linux), so your iPhone, iPad, Android and browsers can connect while the window is closed. ffmpeg is included.
+
+            | System | Download |
+            | --- | --- |
+            | macOS, Apple silicon (M1 or newer) | `HomeBlockbuster-${{ needs.version.outputs.name }}-mac-arm64.dmg` |
+            | macOS, Intel | `HomeBlockbuster-${{ needs.version.outputs.name }}-mac-x64.dmg` |
+            | Windows 10/11 | `HomeBlockbuster-${{ needs.version.outputs.name }}-win-x64.exe` |
+            | Linux (x86-64) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-x86_64.AppImage` or `-linux-amd64.deb` |
+            | Linux (ARM64, e.g. Raspberry Pi 5) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-arm64.AppImage` or `.deb` |
+
+            See [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux) in the README for the first launch on macOS and Windows. Prefer Docker? Nothing changes there: the `v*` releases and the container image work as before.
+          files: dist/*
