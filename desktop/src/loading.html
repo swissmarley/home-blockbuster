@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Home Blockbuster</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
+    background: #141414; color: #e5e5e5; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-app-region: drag; user-select: none;
+  }
+  .logo { color: #e50914; font: 700 44px/1 system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+  .spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid #333; border-top-color: #e50914; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .error .spinner { display: none; }
+  p { margin: 0; color: #999; text-align: center; max-width: 420px; }
+</style>
+</head>
+<body>
+  <div class="logo">Home Blockbuster</div>
+  <div class="spinner" aria-hidden="true"></div>
+  <p id="status">Starting the server…</p>
+  <script src="loading.js"></script>
+</body>
+</html>

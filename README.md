@@ -46,7 +46,72 @@ Point it at your folders. It finds your videos, reads the tags and cover art emb
 
 ## Quick start
 
-### Requirements
+There are three ways to run the server. Pick the one that suits the computer it runs on:
+
+| | Best for |
+| --- | --- |
+| **[Desktop app](#desktop-app-macos-windows-linux)** | A Mac, Windows PC or Linux desktop. Download, install, done: no Docker, no terminal, ffmpeg included |
+| **[Docker](#docker)** | A NAS, a home server, a Raspberry Pi or anything headless |
+| **[From source](#install-and-run)** | Development, or a machine with Node.js already set up |
+
+All three run the same server, store the same data and serve the same iOS, Android and browser clients.
+
+### Desktop app (macOS, Windows, Linux)
+
+The desktop app runs the server for you, in the background. Close the window and it keeps running with an icon in the menu bar (macOS) or system tray (Windows, Linux), so your phone, tablet and TV can still connect; quit it from that icon.
+
+Download the installer for your system from the [latest desktop release](https://github.com/swissmarley/home-blockbuster/releases?q=desktop&expanded=true):
+
+| System | File |
+| --- | --- |
+| macOS, Apple silicon (M1 or newer) | `HomeBlockbuster-<version>-mac-arm64.dmg` |
+| macOS, Intel | `HomeBlockbuster-<version>-mac-x64.dmg` |
+| Windows 10 or 11 | `HomeBlockbuster-<version>-win-x64.exe` |
+| Linux | `…-linux-x86_64.AppImage` or `…-linux-amd64.deb` (ARM64: `…-linux-arm64.AppImage` / `.deb`) |
+
+**First launch**
+
+- **macOS:** open the `.dmg` and drag Home Blockbuster to Applications. Unless the release says it is notarized, macOS blocks it the first time: open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. When macOS asks whether the app may find devices on your local network, allow it.
+- **Windows:** run the installer. If SmartScreen says it protected your PC, click **More info → Run anyway** (the installer is not code-signed). When Windows Firewall asks, allow access on **private networks** so your devices can connect.
+- **Linux:** make the AppImage executable (`chmod +x HomeBlockbuster-*.AppImage`) and run it, or install the package (`sudo apt install ./HomeBlockbuster-*.deb`). The tray icon needs AppIndicator support: built into Ubuntu, KDE and most desktops; on stock GNOME install the *AppIndicator and KStatusNotifierItem Support* extension. Without it, launching the app again brings the window back.
+
+The app opens on the same first-run setup as the browser version: create your profile and add your movie and TV folders, using the paths as they are on this computer (`/Users/me/Movies`, `D:\Films`, `/Volumes/NAS/Movies`…).
+
+**Connecting your devices.** The tray menu and the desktop **Settings** window list the addresses to use, such as `http://192.168.1.20:8585`; click one to copy it. Enter it in the iOS or Android app (**Add Server**) or a browser on the same network. To reach it from outside your home over HTTPS, install [Tailscale](https://tailscale.com/) on the computer and run `tailscale serve --bg 8585`, then use the `https://<computer>.<tailnet>.ts.net` address it prints.
+
+**Tray / menu bar menu**
+
+| Item | What it does |
+| --- | --- |
+| Open Home Blockbuster / Open in Browser | Shows the app in its window or in your browser |
+| Phones, tablets and TVs connect to | This computer's network addresses (click to copy) |
+| Start at Login | Starts the server in the background when you log in, without opening the window |
+| Settings | Desktop options (below) |
+| Show Server Log, Restart Server | For troubleshooting |
+| Quit Home Blockbuster | Stops the server (devices can no longer connect) |
+
+While a video is playing, on this computer or another device, the app keeps the computer from going to sleep. A laptop still sleeps when you close its lid.
+
+**Desktop settings** (from the tray menu, or **Home Blockbuster → Settings…** / **File → Settings**): the port (8585 by default), whether other devices may connect or only this computer, start at login, whether the window opens at launch, which ffmpeg to use (the included one, the one installed on the computer, which may offer more hardware encoders, or another program) and the data folder. Everything else (libraries, profiles, metadata keys, playback, password) is in the app's own Settings, as in the browser.
+
+| | Data (database, artwork, thumbnails) | Server log |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Home Blockbuster/data` | `~/Library/Logs/Home Blockbuster/server.log` |
+| Windows | `%APPDATA%\Home Blockbuster\data` | `%APPDATA%\Home Blockbuster\logs\server.log` |
+| Linux | `~/.config/Home Blockbuster/data` | `~/.config/Home Blockbuster/logs/server.log` |
+
+Uninstalling keeps this data; delete the folder to remove it too.
+
+**Moving from Docker to the desktop app** (on the same computer):
+
+1. Stop the container (`docker compose down`): both use port 8585, and the desktop app reports that the port is in use while the container runs.
+2. In the desktop **Settings**, set the data folder to your Docker `data` folder (the one next to the compose file, holding `state.json`), or copy that folder's contents into the default data folder above while the app is not running.
+3. Libraries were saved with their paths inside the container (`/media/movies`). In the app's **Settings → Media Libraries**, edit each library and choose its folder on this computer; it is then rescanned there. Profiles, settings, metadata keys and the password are kept.
+4. The iOS and Android apps keep working with the same `http://<this computer>:8585` address. If you used Tailscale or Caddy with Docker, add the new address in the apps.
+
+Prefer Docker? Nothing changes: the Docker setups below work exactly as before, and you can switch between the two at any time with the steps above.
+
+### Requirements (from source)
 
 - **Node.js 20.19+** (22 LTS recommended)
 - **ffmpeg** (recommended): enables transcoding, thumbnails and scrubbing previews. Without it, only browser-friendly files (MP4/WebM with H.264, VP9 or AV1) play.
@@ -274,6 +339,22 @@ npm test             # unit and integration tests (Vitest)
 npm run typecheck
 ```
 
+### Desktop app
+
+The desktop app (`desktop/`) is an [Electron](https://www.electronjs.org/) shell around the same server: `desktop/src/main.js` starts `dist/server/index.js` in an Electron utility process (a separate Node.js process, so the server keeps running and can restart without the window), with the port, data folder and ffmpeg passed as the usual environment variables. The server tells the app when it is listening, when a video is playing and shuts down cleanly when asked.
+
+```bash
+cd desktop
+npm ci
+npm start            # builds the server and web app, then opens the desktop app (uses the ffmpeg on your PATH)
+npm test
+npm run dist         # installers for this computer in desktop/release (also --mac/--win/--linux, --x64/--arm64)
+```
+
+`npm run dist` builds the repository, stages the server with its production dependencies and a static ffmpeg/ffprobe for the target platform (downloaded once from the [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) releases and checked against pinned SHA-256 sums; GPL-3.0, see `FFMPEG-LICENSE.txt` in the app's resources) and runs [electron-builder](https://www.electron.build/). macOS installers must be built on a Mac and Windows installers are best built on Windows, which is what the workflow does.
+
+**Releases:** the [Desktop workflow](.github/workflows/desktop.yml) builds every change that touches the app or the server for macOS (Apple silicon and Intel), Windows and Linux (x86-64 and ARM64). Pushing a tag such as `desktop-v1.2.0` (or running the workflow by hand with *release* checked) publishes a GitHub Release with all installers. Without signing secrets the macOS app is signed ad hoc and the Windows installer is unsigned, hence the first-launch steps above. To sign, add the repository secrets `MAC_CERTIFICATE_P12_BASE64` and `MAC_CERTIFICATE_PASSWORD` (a *Developer ID Application* certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for notarization, and `WIN_CERTIFICATE_P12_BASE64` / `WIN_CERTIFICATE_PASSWORD` for Windows.
+
 ```
 server/src
 ├── library/     scanner, filename parser, tag & cover probing, subtitles, presentation
@@ -287,6 +368,7 @@ web/src
 └── store/       app state (Zustand)
 ios/             native iPhone/iPad app (SwiftUI, AVPlayer)
 android/         native Android app (Kotlin, Jetpack Compose, Media3/ExoPlayer)
+desktop/         desktop app for macOS, Windows and Linux (Electron, runs the server in the background)
 ```
 
 ## Credits

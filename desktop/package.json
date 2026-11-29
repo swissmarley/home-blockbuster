@@ -1,0 +1,27 @@
+{
+  "name": "home-blockbuster-desktop",
+  "productName": "Home Blockbuster",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Home Blockbuster as a desktop app: the media server runs in the background, with a tray icon, so phones, tablets and TVs can connect.",
+  "license": "MIT",
+  "author": "swissmarley",
+  "homepage": "https://github.com/swissmarley/home-blockbuster",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swissmarley/home-blockbuster.git"
+  },
+  "type": "module",
+  "main": "src/main.js",
+  "desktopName": "home-blockbuster.desktop",
+  "scripts": {
+    "start": "npm --prefix .. run build && electron .",
+    "dev": "electron .",
+    "dist": "node scripts/build.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

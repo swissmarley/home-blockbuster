@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Home Blockbuster Settings</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #181818; --panel: #222; --line: #333; --text: #e5e5e5; --muted: #9a9a9a; --red: #e50914; --red-hover: #f6121d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 24px 24px 96px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+  label.row { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
+  label.row input[type=checkbox], label.row input[type=radio] { margin-top: 3px; accent-color: var(--red); }
+  .hint { display: block; color: var(--muted); font-size: 12.5px; }
+  .field { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  input[type=text], input[type=number] {
+    flex: 1; min-width: 0; background: #111; color: var(--text); border: 1px solid #444; border-radius: 4px; padding: 7px 9px; font: inherit;
+  }
+  input[type=number] { flex: 0 0 110px; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+  button {
+    background: #333; color: var(--text); border: 0; border-radius: 4px; padding: 7px 14px; font: inherit; cursor: pointer; white-space: nowrap;
+  }
+  button:hover { background: #444; }
+  button.primary { background: var(--red); color: #fff; font-weight: 600; }
+  button.primary:hover { background: var(--red-hover); }
+  button.link { background: none; padding: 0; color: var(--text); text-decoration: underline; }
+  .urls { list-style: none; padding: 0; margin: 8px 0 0; }
+  .urls li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .urls li:first-child { border-top: 0; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; justify-content: flex-end; align-items: center;
+    padding: 14px 24px; background: rgba(24, 24, 24, .96); border-top: 1px solid var(--line);
+  }
+  #message { margin-right: auto; color: var(--muted); }
+  #message.error { color: #ff6b6b; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Settings</h1>
+  <p class="sub">Libraries, profiles, metadata keys and playback are set in the app itself (Settings in the profile menu). These options control the desktop server.</p>
+
+  <section>
+    <h2>Connect your devices</h2>
+    <div id="urlsBlock">
+      <span class="hint">In the iPhone, iPad or Android app tap <b>Add Server</b>, or open one of these addresses in a browser on the same network:</span>
+      <ul class="urls" id="urls"></ul>
+    </div>
+    <p class="hint" id="noUrls" hidden>No network address found. Connect this computer to your Wi-Fi or wired network.</p>
+    <label class="row">
+      <input type="checkbox" id="allowNetwork">
+      <span>Allow other devices to connect
+        <span class="hint">Phones, tablets and TVs on your network. When off, only this computer can open Home Blockbuster. Without a password (Settings → Security in the app), anyone on your network can use it.</span>
+      </span>
+    </label>
+    <div>
+      <span>Port</span>
+      <div class="field"><input type="number" id="port" min="1" max="65535"><span class="hint">Default 8585. Choose another one if Docker or another program already uses it.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Startup</h2>
+    <label class="row" id="loginRow">
+      <input type="checkbox" id="openAtLogin">
+      <span>Start Home Blockbuster when I log in
+        <span class="hint">The server starts in the background, without opening the window, so your devices can always connect.</span>
+      </span>
+    </label>
+    <label class="row">
+      <input type="checkbox" id="showWindowOnStart">
+      <span>Open the window when the app starts
+        <span class="hint" id="trayHint">Otherwise only the icon in the system tray appears.</span>
+      </span>
+    </label>
+  </section>
+
+  <section>
+    <h2>Video conversion (ffmpeg)</h2>
+    <label class="row">
+      <input type="radio" name="ffmpegMode" value="bundled" id="ffBundled">
+      <span>Included ffmpeg <span class="hint" id="bundledHint">Recommended. Converts videos your devices can't play and makes thumbnails.</span></span>
+    </label>
+    <label class="row">
+      <input type="radio" name="ffmpegMode" value="system">
+      <span>ffmpeg installed on this computer <span class="hint">For example from Homebrew, winget or your Linux distribution, which may support more hardware encoders.</span></span>
+    </label>
+    <label class="row">
+      <input type="radio" name="ffmpegMode" value="custom">
+      <span>Another ffmpeg program</span>
+    </label>
+    <div class="field" id="ffmpegPathField">
+      <input type="text" id="ffmpegPath" placeholder="Path to ffmpeg" spellcheck="false">
+      <button type="button" id="chooseFfmpeg">Choose…</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Data</h2>
+    <span>Data folder <span class="hint">Database, profiles, artwork cache and thumbnails. Your videos are never copied or changed. To move from Docker, choose the folder that holds its <code>state.json</code> (the <code>data</code> folder next to the compose file).</span></span>
+    <div class="field">
+      <input type="text" id="dataDir" spellcheck="false">
+      <button type="button" id="chooseData">Choose…</button>
+    </div>
+    <div class="field">
+      <button type="button" id="resetData">Use the default folder</button>
+      <button type="button" id="openData">Show in folder</button>
+      <button type="button" id="openLog">Server log</button>
+    </div>
+  </section>
+
+  <p class="hint" id="versions"></p>
+</main>
+<footer>
+  <span id="message" role="status" aria-live="polite"></span>
+  <button type="button" id="cancel">Close</button>
+  <button type="button" class="primary" id="save">Save</button>
+</footer>
+<script src="settings-page.js"></script>
+</body>
+</html>
