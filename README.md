@@ -193,7 +193,7 @@ Every folder you want to watch must be mounted into the container: `HB_MOVIES_DI
 
 Enter keys in **Settings → Metadata & Artwork**, or set `TMDB_API_KEY` / `OMDB_API_KEY`. Without any key, TVmaze and iTunes still provide artwork and details, and tags embedded in your files are used as a fallback. Artwork is cached locally after the first view.
 
-**Publishing (maintainers):** pushing a `v*.*.*` tag runs `.github/workflows/publish.yml`, which tests the code, pushes the multi-arch image to GitHub Container Registry (tags `1.2.3`, `1.2`, `latest`; every push to `main` updates `edge`) and attaches `install.sh`, `docker-compose.deploy.yml`, `Caddyfile` and `tailscale-serve.json` to a GitHub Release. The package must be public (repository **Packages** settings) so anyone can pull it.
+**Publishing (maintainers):** see [Releasing](#releasing). Every push to `main` updates the `edge` image (`.github/workflows/publish.yml`). The package must be public (repository **Packages** settings) so anyone can pull it.
 
 #### Moving an existing server to HTTPS
 
@@ -223,7 +223,7 @@ For HTTPS with Caddy's private local CA, install `home-blockbuster-root-ca.crt` 
 
 **Building it yourself:** install JDK 17+ and the Android SDK (or Android Studio), then `cd android && ./gradlew assembleRelease`; the APK is in `android/app/build/outputs/apk/release/`. `./gradlew testDebugUnitTest` runs the unit tests; with `HB_TEST_SERVER=http://localhost:8585` set it also drives the API client against a running server.
 
-**Releases:** the [Android workflow](.github/workflows/android.yml) builds and tests every change under `android/`. Pushing a tag such as `android-v1.2.3` (or running the workflow by hand with *release* checked) publishes a GitHub Release with the signed APK. By default the APK is signed with the public community key in `android/keystore/`, so anyone's build of the open-source app updates cleanly; to sign with your own private key instead, add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` (switching keys means uninstalling the old app once).
+**Releases:** the [Android workflow](.github/workflows/android.yml) builds and tests every change under `android/`. A [normal release](#releasing) includes the signed APK; to publish only the Android app, push a tag such as `android-v1.2.3` (or run the workflow by hand with *release* checked). By default the APK is signed with the public community key in `android/keystore/`, so anyone's build of the open-source app updates cleanly; to sign with your own private key instead, add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` (switching keys means uninstalling the old app once).
 
 **Google Play:** Play takes an Android App Bundle signed with a private upload key, built on your Mac by [`android/scripts/build-play-bundle.sh`](android/scripts/build-play-bundle.sh). Once, run `android/scripts/build-play-bundle.sh create-key` (the key is stored in `~/.homeblockbuster/upload-key.jks`; back it up with its password). For each release, run `android/scripts/build-play-bundle.sh 1.2.3` and upload `android/dist/HomeBlockbuster-1.2.3.aab` in Play Console. Every upload needs a higher version than the last. The Play app and the GitHub APK are signed with different keys, so a phone has one or the other installed. The [privacy policy](docs/PRIVACY.md) is the one to link in the Play Console.
 
@@ -353,7 +353,7 @@ npm run dist         # installers for this computer in desktop/release (also --m
 
 `npm run dist` builds the repository, stages the server with its production dependencies and a static ffmpeg/ffprobe for the target platform (downloaded once from the [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) releases and checked against pinned SHA-256 sums; GPL-3.0, see `FFMPEG-LICENSE.txt` in the app's resources) and runs [electron-builder](https://www.electron.build/). macOS installers must be built on a Mac and Windows installers are best built on Windows, which is what the workflow does.
 
-**Releases:** the [Desktop workflow](.github/workflows/desktop.yml) builds every change that touches the app or the server for macOS (Apple silicon and Intel), Windows and Linux (x86-64 and ARM64). Pushing a tag such as `desktop-v1.2.0` (or running the workflow by hand with *release* checked) publishes a GitHub Release with all installers. Without signing secrets the macOS app is signed ad hoc and the Windows installer is unsigned, hence the first-launch steps above. To sign, add the repository secrets `MAC_CERTIFICATE_P12_BASE64` and `MAC_CERTIFICATE_PASSWORD` (a *Developer ID Application* certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for notarization, and `WIN_CERTIFICATE_P12_BASE64` / `WIN_CERTIFICATE_PASSWORD` for Windows.
+**Releases:** the [Desktop workflow](.github/workflows/desktop.yml) builds every change that touches the app or the server for macOS (Apple silicon and Intel), Windows and Linux (x86-64 and ARM64). A [normal release](#releasing) includes all installers; to publish only the desktop app, push a tag such as `desktop-v1.2.0` (or run the workflow by hand with *release* checked). Without signing secrets the macOS app is signed ad hoc and the Windows installer is unsigned, hence the first-launch steps above. To sign, add the repository secrets `MAC_CERTIFICATE_P12_BASE64` and `MAC_CERTIFICATE_PASSWORD` (a *Developer ID Application* certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for notarization, and `WIN_CERTIFICATE_P12_BASE64` / `WIN_CERTIFICATE_PASSWORD` for Windows.
 
 ```
 server/src
@@ -370,6 +370,24 @@ ios/             native iPhone/iPad app (SwiftUI, AVPlayer)
 android/         native Android app (Kotlin, Jetpack Compose, Media3/ExoPlayer)
 desktop/         desktop app for macOS, Windows and Linux (Electron, runs the server in the background)
 ```
+
+## Releasing
+
+One tag releases everything: the Docker image, the desktop apps for macOS, Windows and Linux, and the Android app.
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+(or **Actions → Release → Run workflow** on `main` with the version, which creates the tag). The [Release workflow](.github/workflows/release.yml):
+
+1. builds and pushes the multi-arch Docker image to `ghcr.io/swissmarley/home-blockbuster` (tags `1.2.0`, `1.2`, `latest`);
+2. builds the desktop installers (macOS Apple silicon and Intel, Windows, Linux x86-64 and ARM64) and the signed Android APK, with the version taken from the tag;
+3. once every build has passed, creates the GitHub Release `v1.2.0` with all installers, the APK, `SHA256SUMS.txt` and the Docker installer files (`install.sh`, `docker-compose.deploy.yml`, `Caddyfile`, `tailscale-serve.json`).
+
+If a build fails, nothing is published to the release: fix the problem and re-run the failed jobs. The Docker image may already have been pushed by then; re-running replaces it. The iOS app is not part of the release: build and distribute it with Xcode. Signing secrets for Android, macOS and Windows are optional and described above.
+
+Each part can also be released alone: tag `android-v1.2.3` or `desktop-v1.2.3` for one app. Pushes to `main` only refresh the `edge` image.
 
 ## Credits
 
