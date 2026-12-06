@@ -95,9 +95,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Every artifact of this run: the Android APK (+ checksum) and the desktop installers.
-      - uses: actions/download-artifact@v5
+      # Only the artifacts we publish. Downloading everything also fetches the build record that
+      # docker/build-push-action uploads (*.dockerbuild), which is not a zip and fails to extract.
+      - name: Download the desktop installers
+        uses: actions/download-artifact@v5
         with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Download the Android app
+        uses: actions/download-artifact@v5
+        with:
+          pattern: HomeBlockbuster-*.apk
           path: dist
           merge-multiple: true
 
