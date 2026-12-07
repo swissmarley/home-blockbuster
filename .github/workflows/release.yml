@@ -14,7 +14,8 @@ name: Release
 # the Desktop workflow (tag desktop-v1.2.3) and the Publish workflow (push to main -> image "edge").
 # The iOS app is not part of this release: it is built and distributed with Xcode.
 #
-# Signing secrets (all optional) are described in android.yml and desktop.yml.
+# The macOS apps must be signed and notarized: a missing secret fails the desktop job, naming it (desktop.yml,
+# docs/MACOS-SIGNING.md). The Android and Windows signing secrets (optional) are described in android.yml and desktop.yml.
 
 on:
   push:
@@ -85,6 +86,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.name }}
       release: false
+      require-signing: true
     secrets: inherit
 
   release:
@@ -146,7 +148,7 @@ jobs:
             | Linux (x86-64) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-x86_64.AppImage` or `-linux-amd64.deb` |
             | Linux (ARM64, e.g. Raspberry Pi 5) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-arm64.AppImage` or `.deb` |
 
-            First launch on macOS and Windows: see [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux).
+            The macOS apps are signed with an Apple Developer ID and notarized by Apple, so they open without a warning. First launch on Windows and Linux: see [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux).
 
             ### Docker (NAS, home server, Raspberry Pi)
             ```

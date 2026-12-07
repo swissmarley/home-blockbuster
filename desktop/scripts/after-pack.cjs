@@ -18,7 +18,8 @@ exports.default = async function afterPack(context) {
 
   // 2. macOS without a Developer ID certificate: sign ad hoc. Apple silicon refuses to run unsigned
   //    code at all, and an ad-hoc signature is enough for "Open Anyway" in System Settings. With a
-  //    certificate (CSC_LINK / CSC_NAME), electron-builder signs the app after this hook.
+  //    certificate (CSC_LINK / CSC_NAME, the latter set by the release workflow and release-local.sh),
+  //    electron-builder signs the app after this hook.
   if (isMac && !process.env.CSC_LINK && !process.env.CSC_NAME) {
     console.log(`  • no signing certificate: signing ${path.basename(appBundle)} ad hoc`);
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', appBundle], { stdio: 'inherit' });

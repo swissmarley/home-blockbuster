@@ -25,3 +25,7 @@ home-blockbuster-root-ca.crt
 
 # Bebas Neue downloaded by play-store/demo_art.py
 android/play-store/.fonts/
+
+# Signing material (docs/MACOS-SIGNING.md): never commit certificates or API keys
+*.p12
+*.p8

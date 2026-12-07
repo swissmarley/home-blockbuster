@@ -9,10 +9,15 @@ name: Desktop
 # GitHub Release); it passes the version and publishes nothing itself.
 # The Docker image and the mobile apps are not built or touched by this workflow.
 #
-# Signing (optional; without it the macOS app is signed ad hoc and the Windows installer is unsigned):
-#   macOS:   MAC_CERTIFICATE_P12_BASE64, MAC_CERTIFICATE_PASSWORD (a "Developer ID Application"
-#            certificate) and, for notarization, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
-#   Windows: WIN_CERTIFICATE_P12_BASE64, WIN_CERTIFICATE_PASSWORD
+# Signing:
+#   macOS:   releases (tags, a manual run with "release", a combined release) and manual runs with "sign" are signed with a
+#            Developer ID Application certificate and the hardened runtime, notarized, stapled and verified like Gatekeeper
+#            does (scripts/macos, docs/MACOS-SIGNING.md). A missing secret fails the build, naming it. Every other run
+#            (a push or a pull request) is signed ad hoc and not notarized: it only produces test artifacts, and
+#            notarizing every push would be slow. Secrets: CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY + APPLE_API_KEY_ID +
+#            APPLE_API_ISSUER (or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID). The older names
+#            MAC_CERTIFICATE_P12_BASE64 / MAC_CERTIFICATE_PASSWORD still work.
+#   Windows: WIN_CERTIFICATE_P12_BASE64, WIN_CERTIFICATE_PASSWORD (optional; without them the installer is unsigned)
 
 on:
   push:
@@ -43,6 +48,10 @@ on:
         description: "Version for the release, e.g. 1.2.0 (tag desktop-v<version>)"
         required: false
         default: ""
+      sign:
+        description: "Sign and notarize the macOS apps without publishing (to test the signing setup)"
+        type: boolean
+        default: false
 
   workflow_call:
     inputs:
@@ -54,6 +63,10 @@ on:
         description: "Version, e.g. 1.2.0"
         type: string
         default: ""
+      require-signing:
+        description: "The macOS apps must be signed and notarized (a release); a missing secret fails the build"
+        type: boolean
+        default: false
 
 concurrency:
   group: desktop-${{ github.ref }}-${{ inputs.version }}
@@ -120,6 +133,8 @@ jobs:
           - { name: linux-x64, os: ubuntu-latest, flags: --linux --x64 }
           - { name: linux-arm64, os: ubuntu-24.04-arm, flags: --linux --arm64 }
     runs-on: ${{ matrix.os }}
+    # Notarizing the app and the disk image takes a few minutes each, sometimes much longer.
+    timeout-minutes: ${{ startsWith(matrix.name, 'macos') && 90 || 60 }}
     defaults:
       run:
         shell: bash
@@ -142,41 +157,93 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           (cd desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version)
 
-      - name: Use the signing certificates (if configured)
+      - name: Prepare macOS signing
+        # Imports the Developer ID certificate into a temporary keychain (removed in the last step of this job). A
+        # release, or a run with "sign", refuses to go on when a secret is missing instead of building an app that
+        # macOS would warn about; any other run is signed ad hoc.
+        id: mac_signing
+        if: runner.os == 'macOS'
         env:
-          MAC_CERT: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
-          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          SIGN: ${{ startsWith(github.ref, 'refs/tags/') || needs.version.outputs.release == 'true' || inputs.sign || inputs.require-signing }}
+          CSC_LINK: ${{ secrets.CSC_LINK || secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD || secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          if [ "$SIGN" = true ]; then
+            scripts/macos/ci-keychain.sh check
+            scripts/macos/ci-keychain.sh import
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "::notice::This is not a release: the macOS app is signed ad hoc and not notarized."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Use the Windows signing certificate (if configured)
+        env:
           WIN_CERT: ${{ secrets.WIN_CERTIFICATE_P12_BASE64 }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
         run: |
-          if [[ "$RUNNER_OS" == "macOS" && -n "$MAC_CERT" ]]; then
-            {
-              echo "CSC_LINK=$MAC_CERT"
-              echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD"
-              if [[ -n "$APPLE_ID" ]]; then
-                echo "APPLE_ID=$APPLE_ID"
-                echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
-                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
-              fi
-            } >> "$GITHUB_ENV"
-            echo "Signing the macOS app with the Developer ID certificate."
-          elif [[ "$RUNNER_OS" == "Windows" && -n "$WIN_CERT" ]]; then
+          if [[ "$RUNNER_OS" == "Windows" && -n "$WIN_CERT" ]]; then
             {
               echo "CSC_LINK=$WIN_CERT"
               echo "CSC_KEY_PASSWORD=$WIN_CERT_PASSWORD"
             } >> "$GITHUB_ENV"
             echo "Signing the Windows installer."
-          else
+          elif [[ "$RUNNER_OS" != "macOS" ]]; then
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "No signing certificate for $RUNNER_OS: building unsigned (macOS: ad hoc)."
+            echo "No signing certificate for $RUNNER_OS: building unsigned."
           fi
 
       - name: Build
         working-directory: desktop
-        run: npm run dist -- ${{ matrix.flags }}
+        env:
+          # APPLE_API_KEY is deliberately not mapped: Prepare macOS signing turned it into the path of the key file.
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAC_SIGNED: ${{ steps.mac_signing.outputs.signed }}
+        run: |
+          for name in APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ "${MAC_SIGNED:-false}" == true ]]; then
+              # The identity sits in the temporary keychain and is selected by its hash. The API key wins over the
+              # Apple ID, as in scripts/macos/notarize.sh.
+              export CSC_KEYCHAIN="$MACOS_KEYCHAIN_PATH" CSC_NAME="$MACOS_SIGN_IDENTITY"
+              if [ -n "${APPLE_API_KEY:-}" ]; then unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD; fi
+            else
+              # Ad hoc signed, never notarized: do not hand the credentials to a build that is not a release.
+              unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            fi
+          fi
+          npm run dist -- ${{ matrix.flags }}
+
+      - name: Finalize and verify the macOS installers
+        # electron-builder signed and notarized the app. The disk image is signed, notarized and stapled here too, so
+        # Gatekeeper accepts it offline; then every file that will be published is checked the way Gatekeeper checks it.
+        if: runner.os == 'macOS' && steps.mac_signing.outputs.signed == 'true'
+        working-directory: desktop/release
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          "$GITHUB_WORKSPACE/scripts/macos/finalize-dmg.sh" ./*.dmg
+          "$GITHUB_WORKSPACE/scripts/macos/verify.sh" ./*.dmg ./*.zip
 
       - uses: actions/upload-artifact@v5
         with:
@@ -188,6 +255,10 @@ jobs:
             desktop/release/*.AppImage
             desktop/release/*.deb
           if-no-files-found: error
+
+      - name: Remove the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: scripts/macos/ci-keychain.sh cleanup
 
   release:
     needs: [version, build]
@@ -221,5 +292,5 @@ jobs:
             | Linux (x86-64) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-x86_64.AppImage` or `-linux-amd64.deb` |
             | Linux (ARM64, e.g. Raspberry Pi 5) | `HomeBlockbuster-${{ needs.version.outputs.name }}-linux-arm64.AppImage` or `.deb` |
 
-            See [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux) in the README for the first launch on macOS and Windows. Prefer Docker? Nothing changes there: the `v*` releases and the container image work as before.
+            The macOS apps are signed with an Apple Developer ID and notarized by Apple, so they open without a warning. See [Desktop app](https://github.com/${{ github.repository }}#desktop-app-macos-windows-linux) in the README for the first launch on Windows and Linux. Prefer Docker? Nothing changes there: the `v*` releases and the container image work as before.
           files: dist/*

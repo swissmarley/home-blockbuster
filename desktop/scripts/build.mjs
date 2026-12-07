@@ -8,8 +8,10 @@
 //   add --skip-web-build to reuse an existing ../dist, --dir for an unpacked app only
 //
 // Installers are written to desktop/release. Code signing is picked up from the usual
-// electron-builder environment variables (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID…); without them the
-// macOS app is signed ad hoc and the Windows installer is unsigned.
+// electron-builder environment variables (CSC_NAME/CSC_KEYCHAIN or CSC_LINK, APPLE_API_KEY…, APPLE_ID…);
+// without them the macOS app is signed ad hoc and the Windows installer is unsigned. Release builds of
+// the macOS app go through .github/workflows/desktop.yml or scripts/macos/release-local.sh,
+// which sign, notarize, staple and verify them (docs/MACOS-SIGNING.md).
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
