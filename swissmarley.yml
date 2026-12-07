@@ -17,3 +17,5 @@ license: MIT
 # Android: the signed APK from the "android-v*" releases (HomeBlockbuster-<version>.apk).
 # The server itself runs in Docker (install.sh); that file is not an app install and can be
 # ignored in Admin → Review queue.
+macos:
+  notarized: true # the desktop app's .dmg: Developer ID signed, notarized and stapled by the release workflow (docs/MACOS-SIGNING.md)

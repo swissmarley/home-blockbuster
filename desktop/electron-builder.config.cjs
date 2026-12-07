@@ -1,6 +1,15 @@
 // Packaging for the desktop app. Use `npm run dist` (scripts/build.mjs): it stages the server and
 // ffmpeg in .stage before electron-builder runs.
-const notarize = Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID);
+// Notarize when notarization credentials are present: an App Store Connect API key (APPLE_API_KEY, the path of the
+// .p8 file, with APPLE_API_KEY_ID and APPLE_API_ISSUER), an Apple ID with an app-specific password and team id, or a
+// keychain profile (APPLE_KEYCHAIN_PROFILE, from `xcrun notarytool store-credentials`). The release workflow and
+// scripts/macos/release-local.sh set them; without them the app is only signed (or ad hoc signed).
+const env = process.env;
+const notarize = Boolean(
+  (env.APPLE_API_KEY && env.APPLE_API_KEY_ID && env.APPLE_API_ISSUER) ||
+    (env.APPLE_ID && env.APPLE_APP_SPECIFIC_PASSWORD && env.APPLE_TEAM_ID) ||
+    env.APPLE_KEYCHAIN_PROFILE,
+);
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {

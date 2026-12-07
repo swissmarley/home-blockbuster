@@ -1,0 +1,100 @@
+# Verifies a published release the way a visitor of the store experiences it: downloads the exact files
+# from the GitHub release, checks their SHA-256, adds the download quarantine flag and runs the
+# Gatekeeper checks. Run it after a release, or on a schedule to notice an expired certificate early.
+#
+# Installed by tools/macos-release-kit/install.sh of swissmarley/swissmarley-store. Do not edit by hand.
+name: Verify macOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to verify. Empty means the latest release.
+        required: false
+        type: string
+        default: ''
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Gatekeeper · ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS 14 (Apple silicon)
+            runner: macos-14
+          - label: macOS 15 (Apple silicon)
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/macos
+      - name: Download the release assets
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then TAG="$(gh release view --json tagName --jq .tagName)"; fi
+          echo "Verifying $GH_REPO $TAG"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release" --pattern '*.dmg' --pattern '*.zip' --pattern 'SHA256SUMS*'
+          cd "$RUNNER_TEMP/release"
+          # Keep the zip files the store classifies as macOS (same name tokens as docs/GITHUB.md); drop the others.
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            if ! printf '%s\n' "$f" | grep -Eiq '(^|[-_. ])(macos|mac|osx|os-x|mac-os|darwin|apple|macintosh)([-_. ]|$)'; then
+              echo "skipping $f (not a macOS file)"
+              rm -f "$f"
+            fi
+          done
+          ls -l
+      - name: Check the SHA-256 checksums
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          # The store trusts, in this order, a checksum manifest in the release or GitHub's own asset digest.
+          sums=""
+          for f in SHA256SUMS*; do
+            if [ -e "$f" ]; then sums="$f"; break; fi
+          done
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
+          count=0
+          for f in *.dmg *.zip; do
+            [ -e "$f" ] || continue
+            expected=""
+            if [ -n "$sums" ]; then
+              expected="$(awk -v f="$f" '{ n=$2; sub(/^\*/, "", n); if (n == f) print $1 }' "$sums" | head -n 1)"
+            fi
+            if [ -z "$expected" ]; then
+              expected="$(jq -r --arg n "$f" '.assets[] | select(.name == $n) | .digest // empty' release.json | sed 's/^sha256://')"
+            fi
+            [ -n "$expected" ] || { echo "::error::$f has no checksum in the release (no manifest entry, no GitHub digest)."; exit 1; }
+            actual="$(shasum -a 256 "$f" | awk '{print $1}')"
+            [ "$expected" = "$actual" ] || { echo "::error::$f: checksum mismatch (expected $expected, got $actual)"; exit 1; }
+            echo "ok  $f"
+            count=$((count + 1))
+          done
+          rm -f release.json
+          [ "$count" -gt 0 ] || { echo "::error::The release has no macOS file (.dmg or macOS .zip)."; exit 1; }
+      - name: Gatekeeper verification (as a downloaded file)
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          files=()
+          for f in *.dmg *.zip; do
+            [ -e "$f" ] || continue
+            # Files fetched by a browser carry the quarantine attribute, which makes Gatekeeper assess them.
+            xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$f"
+            files+=("$PWD/$f")
+          done
+          "$GITHUB_WORKSPACE/scripts/macos/verify.sh" "${files[@]}"
