@@ -55,6 +55,6 @@ dmgs=("$output_dir"/*.dmg)
 zips=("$output_dir"/*.zip)
 [[ ${#dmgs[@]} -gt 0 || ${#zips[@]} -gt 0 ]] || die "The build produced no .dmg or .zip in '$output_dir'."
 
-if [[ ${#dmgs[@]} -gt 0 ]]; then "$here/finalize-dmg.sh" "${dmgs[@]}"; fi
-"$here/verify.sh" ${dmgs[@]+"${dmgs[@]}"} ${zips[@]+"${zips[@]}"}
+if [[ ${#dmgs[@]} -gt 0 ]]; then bash "$here/finalize-dmg.sh" "${dmgs[@]}"; fi
+bash "$here/verify.sh" ${dmgs[@]+"${dmgs[@]}"} ${zips[@]+"${zips[@]}"}
 info "Done. Everything in '$output_dir' is signed, notarized, stapled and accepted by Gatekeeper."

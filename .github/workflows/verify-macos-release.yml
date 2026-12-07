@@ -26,10 +26,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS 14 (Apple silicon)
-            runner: macos-14
+          # macos-14 is no longer offered ("The configuration 'macos-14-arm64-us-xl' is not supported").
           - label: macOS 15 (Apple silicon)
             runner: macos-15
+          - label: macOS 26 (Apple silicon)
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -97,4 +98,5 @@ jobs:
             xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$f"
             files+=("$PWD/$f")
           done
-          "$GITHUB_WORKSPACE/scripts/macos/verify.sh" "${files[@]}"
+          # Run through bash: a repository on a filesystem without exec bits (ExFAT, core.fileMode=false) commits mode 644.
+          bash "$GITHUB_WORKSPACE/scripts/macos/verify.sh" "${files[@]}"

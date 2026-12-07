@@ -23,5 +23,5 @@ for dmg in "$@"; do
   info "Signing $(basename "$dmg")"
   codesign --force --sign "$SIGN_IDENTITY" ${SIGN_KEYCHAIN_ARGS[@]+"${SIGN_KEYCHAIN_ARGS[@]}"} --timestamp "$dmg"
   codesign --verify --verbose=2 "$dmg"
-  "$here/notarize.sh" "$dmg"
+  bash "$here/notarize.sh" "$dmg"
 done
